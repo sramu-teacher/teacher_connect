@@ -544,6 +544,49 @@ export default function SeatingChart({ user, onSignOut }) {
     });
   };
 
+  // Friends/avoid reference other students' IDs within the SAME period's
+  // roster, so they stop meaning anything once a student moves to a
+  // different roster — clear them on the moved student, and strip the
+  // moved student's ID out of anyone else's list in the old period,
+  // same cleanup removeStudent already does. Seat assignment is
+  // necessarily period-specific, so it's dropped rather than carried
+  // over. Everything else on the student record (notes, IEP status,
+  // observation log, academic level, EL/vision/hearing) moves as-is.
+  const moveStudentToPeriod = (studentId, targetPeriodName) => {
+    if (targetPeriodName === activePeriod) return;
+    const studentName = period.students.find((s) => s.id === studentId)?.name || "Student";
+    setPeriods((prev) => {
+      const sourcePeriod = prev[activePeriod];
+      const student = sourcePeriod.students.find((s) => s.id === studentId);
+      if (!student) return prev;
+
+      const nextSourceAssignment = { ...sourcePeriod.assignment };
+      Object.keys(nextSourceAssignment).forEach((seatId) => {
+        if (nextSourceAssignment[seatId] === studentId) delete nextSourceAssignment[seatId];
+      });
+      const nextSourceStudents = sourcePeriod.students
+        .filter((s) => s.id !== studentId)
+        .map((s) => ({
+          ...s,
+          friends: s.friends.filter((f) => f !== studentId),
+          avoid: s.avoid.filter((a) => a !== studentId),
+        }));
+
+      const targetPeriod = prev[targetPeriodName] || defaultPeriodState();
+      const movedStudent = { ...student, friends: [], avoid: [] };
+
+      return {
+        ...prev,
+        [activePeriod]: { ...sourcePeriod, students: nextSourceStudents, assignment: nextSourceAssignment },
+        [targetPeriodName]: { ...targetPeriod, students: [...targetPeriod.students, movedStudent] },
+      };
+    });
+    setActivePeriod(targetPeriodName);
+    setActiveTab("roster");
+    setExpandedStudentId(studentId);
+    showToast(`Moved ${studentName} to ${targetPeriodName}. Seat assignment and pairings from the old period were reset.`);
+  };
+
   const toggleRelation = (id, otherId, field) => {
     updatePeriod((p) => ({
       students: p.students.map((s) => {
@@ -1315,6 +1358,7 @@ export default function SeatingChart({ user, onSignOut }) {
             showToast={showToast}
             removeStudent={removeStudent}
             toggleRelation={toggleRelation}
+            moveStudentToPeriod={moveStudentToPeriod}
             logObservation={logObservation}
             removeObservation={removeObservation}
             expandedStudentId={expandedStudentId}
@@ -1452,6 +1496,7 @@ function RosterView({
   showToast,
   removeStudent,
   toggleRelation,
+  moveStudentToPeriod,
   logObservation,
   removeObservation,
   expandedStudentId,
@@ -1632,6 +1677,8 @@ function RosterView({
               showToast={showToast}
               removeStudent={removeStudent}
               toggleRelation={toggleRelation}
+              moveStudentToPeriod={moveStudentToPeriod}
+              activePeriod={activePeriod}
               logObservation={logObservation}
               removeObservation={removeObservation}
               expanded={expandedStudentId === s.id}
@@ -1690,7 +1737,9 @@ function SummaryChip({ icon, label, count }) {
   );
 }
 
-function StudentCard({ student, allStudents, updateStudent, showToast, removeStudent, toggleRelation, logObservation, removeObservation, expanded, setExpanded }) {
+function StudentCard({ student, allStudents, updateStudent, showToast, removeStudent, toggleRelation, moveStudentToPeriod, activePeriod, logObservation, removeObservation, expanded, setExpanded }) {
+  const otherPeriods = PERIODS.filter((p) => p !== activePeriod);
+  const [movePeriod, setMovePeriod] = useState(otherPeriods[0] || "");
   const others = allStudents.filter((s) => s.id !== student.id);
   const [obsText, setObsText] = useState("");
   const [obsFlag, setObsFlag] = useState(false);
@@ -1813,6 +1862,26 @@ function StudentCard({ student, allStudents, updateStudent, showToast, removeStu
                 )}
               </div>
             </Field>
+
+            {otherPeriods.length > 0 && (
+              <Field label="Move to another period" full hint="notes, IEP status, and observation log move with the student; seat assignment and friend/avoid pairings reset">
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <select value={movePeriod} onChange={(e) => setMovePeriod(e.target.value)} style={{ ...inputStyle, flex: 1 }}>
+                    {otherPeriods.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => moveStudentToPeriod(student.id, movePeriod)}
+                    className="sans"
+                    style={btnGhost}
+                  >
+                    Move
+                  </button>
+                </div>
+              </Field>
+            )}
 
             <Field label="IEP / 504 accommodations" full hint="upload a document to append its text below">
               <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, marginBottom: 8 }}>
