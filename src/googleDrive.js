@@ -264,8 +264,24 @@ const APP_STATE_FILENAME = "teacher_connect-app-state.json";
 // file in the signed-in teacher's own Drive so it follows them across
 // devices. Distinct from exportRosterSheetToDrive (a human-readable
 // Sheet meant for sharing/reviewing, not for round-tripping state).
+//
+// Called from three independent places (the auto-save debounce, the
+// manual Save button, and Reconnect Drive) with no coordination between
+// them. Each save is two sequential network calls (look up the file,
+// then write it), so on uneven wifi two overlapping saves can complete
+// out of order — an older save finishing after a newer one silently
+// overwrites it, even though Drive's "last modified" time looks fresh.
+// Chaining every call through one shared promise guarantees saves land
+// in the order they were triggered, never overlapping, regardless of
+// which call site fired them or how long any individual request takes.
+let driveSaveChain = Promise.resolve();
+
 export function saveAppStateToDrive(dataObj) {
-  return saveTextToDrive(APP_STATE_FILENAME, JSON.stringify(dataObj), "application/json");
+  const payload = JSON.stringify(dataObj);
+  const run = () => saveTextToDrive(APP_STATE_FILENAME, payload, "application/json");
+  const result = driveSaveChain.then(run, run);
+  driveSaveChain = result.catch(() => {});
+  return result;
 }
 
 export async function loadAppStateFromDrive() {
